@@ -1,0 +1,88 @@
+services:
+    rabbitmq:
+        image: rabbitmq:3-management
+        container_name: rabbitmq
+        environment:
+            RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+            RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+        ports:
+            - "5672:5672"
+            - "15672:15672"
+        healthcheck:
+            test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+            interval: 10s
+            timeout: 5s
+            retries: 5
+        networks: [appnet]
+
+    postgres-a:
+        image: postgres-a-custom:latest
+        container_name: postgres-a
+        environment:
+            POSTGRES_USER: ${PG_USER}
+            POSTGRES_PASSWORD: ${PG_PASS}
+            POSTGRES_DB: ingest
+        volumes:
+            - pgdata-a:/var/lib/postgresql/data
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U ${PG_USER} -d ingest"]
+            interval: 10s
+            timeout: 5s
+            retries: 5
+        networks: [appnet]
+
+    mongodb-b:
+        image: mongo:7
+        container_name: mongodb-b
+        environment:
+            MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
+            MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASS}
+        volumes:
+            - mongodata:/data/db
+        healthcheck:
+            test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+            interval: 10s
+            timeout: 5s
+            retries: 5
+        networks: [appnet]
+
+    service-a:
+        build: ./service-a
+        container_name: service-a
+        environment:
+            PORT: 3000
+            DATABASE_URL: postgresql://${PG_USER}:${PG_PASS}@postgres-a:5432/ingest
+            RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+            QUEUE_NAME: aggregates
+        ports:
+            - "3000:3000"
+        depends_on:
+            postgres-a:
+                condition: service_healthy
+            rabbitmq:
+                condition: service_healthy
+        networks: [appnet]
+
+    service-b:
+        build: ./service-b
+        container_name: service-b
+        environment:
+            PORT: 3001
+            MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASS}@mongodb-b:27017/analytics?authSource=admin
+            RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+            QUEUE_NAME: aggregates
+        ports:
+            - "3001:3001"
+        depends_on:
+            mongodb-b:
+                condition: service_healthy
+            rabbitmq:
+                condition: service_healthy
+        networks: [appnet]
+
+networks:
+    appnet:
+
+volumes:
+    pgdata-a:
+    mongodata:
